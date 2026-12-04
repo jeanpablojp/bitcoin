@@ -1497,6 +1497,36 @@ public:
     }
 };
 
+/** Write a script tree in the {A,B} notation of BIP 386. Shared by tr() and mr().
+ *  `subs` holds the leaves in depth-first order and `depths` the depth of each. */
+bool TreeToString(const std::vector<std::unique_ptr<DescriptorImpl>>& subs, const std::vector<int>& depths, const SigningProvider* arg, std::string& ret, const DescriptorImpl::StringType type, const DescriptorCache* cache)
+{
+    std::vector<bool> path;
+    bool is_private{type == DescriptorImpl::StringType::PRIVATE};
+    // For private string output, track if at least one key has a private key available.
+    // Initialize to true for non-private types.
+    bool any_success{!is_private};
+
+    for (size_t pos = 0; pos < depths.size(); ++pos) {
+        if (pos) ret += ',';
+        while ((int)path.size() <= depths[pos]) {
+            if (path.size()) ret += '{';
+            path.push_back(false);
+        }
+        std::string tmp;
+        bool subscript_res{subs[pos]->ToStringHelper(arg, tmp, type, cache)};
+        if (!is_private && !subscript_res) return false;
+        any_success = any_success || subscript_res;
+        ret += tmp;
+        while (!path.empty() && path.back()) {
+            if (path.size() > 1) ret += '}';
+            path.pop_back();
+        }
+        if (!path.empty()) path.back() = true;
+    }
+    return any_success;
+}
+
 /** A parsed tr(...) descriptor. */
 class TRDescriptor final : public DescriptorImpl
 {
@@ -1528,30 +1558,7 @@ protected:
             // descriptors like tr(internal_key) when checking for private keys.
             return type != StringType::PRIVATE;
         }
-        std::vector<bool> path;
-        bool is_private{type == StringType::PRIVATE};
-        // For private string output, track if at least one key has a private key available.
-        // Initialize to true for non-private types.
-        bool any_success{!is_private};
-
-        for (size_t pos = 0; pos < m_depths.size(); ++pos) {
-            if (pos) ret += ',';
-            while ((int)path.size() <= m_depths[pos]) {
-                if (path.size()) ret += '{';
-                path.push_back(false);
-            }
-            std::string tmp;
-            bool subscript_res{m_subdescriptor_args[pos]->ToStringHelper(arg, tmp, type, cache)};
-            if (!is_private && !subscript_res) return false;
-            any_success = any_success || subscript_res;
-            ret += tmp;
-            while (!path.empty() && path.back()) {
-                if (path.size() > 1) ret += '}';
-                path.pop_back();
-            }
-            if (!path.empty()) path.back() = true;
-        }
-        return any_success;
+        return TreeToString(m_subdescriptor_args, m_depths, arg, ret, type, cache);
     }
 public:
     TRDescriptor(std::unique_ptr<PubkeyProvider> internal_key, std::vector<std::unique_ptr<DescriptorImpl>> descs, std::vector<int> depths) :
@@ -2518,6 +2525,70 @@ std::vector<std::unique_ptr<DescriptorImpl>> ParseScript(uint32_t& key_exp_index
         error = "Can only have addr() at top level";
         return {};
     }
+    /** Parse a script tree in the {A,B} notation of BIP 386, shared by tr() and mr().
+     *  Fills `subscripts` with the multipath expansions of each leaf, in depth-first order,
+     *  and `depths` with the depth of each leaf. `max_providers_len` comes in as the number
+     *  of expansions the caller already has, and leaves as the largest one seen. */
+    auto parse_tree = [&](const std::string& name, std::span<const char>& tree, std::vector<std::vector<std::unique_ptr<DescriptorImpl>>>& subscripts, std::vector<int>& depths, size_t& max_providers_len) -> bool {
+        /** The path from the top of the tree to what we're currently processing.
+         * branches[i] == false: left branch in the i'th step from the top; true: right branch.
+         */
+        std::vector<bool> branches;
+        // Loop over all provided scripts. In every iteration exactly one script will be processed.
+        // Use a do-loop because we expect at least one script.
+        do {
+            // First process all open braces.
+            while (Const("{", tree)) {
+                branches.push_back(false); // new left branch
+                if (branches.size() > TAPROOT_CONTROL_MAX_NODE_COUNT) {
+                    error = strprintf("%s() supports at most %i nesting levels", name, TAPROOT_CONTROL_MAX_NODE_COUNT);
+                    return false;
+                }
+            }
+            // Process the actual script expression.
+            auto sarg = Expr(tree);
+            subscripts.emplace_back(ParseScript(key_exp_index, sarg, ParseScriptContext::P2TR, out, error));
+            if (subscripts.back().empty()) return false;
+            max_providers_len = std::max(max_providers_len, subscripts.back().size());
+            depths.push_back(branches.size());
+            // Process closing braces; one is expected for every right branch we were in.
+            while (branches.size() && branches.back()) {
+                if (!Const("}", tree)) {
+                    error = strprintf("%s(): expected '}' after script expression", name);
+                    return false;
+                }
+                branches.pop_back(); // move up one level after encountering '}'
+            }
+            // If after that, we're at the end of a left branch, expect a comma.
+            if (branches.size() && !branches.back()) {
+                if (!Const(",", tree)) {
+                    error = strprintf("%s(): expected ',' after script expression", name);
+                    return false;
+                }
+                branches.back() = true; // And now we're in a right branch.
+            }
+        } while (branches.size());
+        // After we've explored a whole tree, we must be at the end of the expression.
+        if (tree.size()) {
+            error = strprintf("%s(): expected ')' after script expression", name);
+            return false;
+        }
+        assert(TaprootBuilder::ValidDepths(depths));
+
+        // Make sure all vecs are of the same length, or exactly length 1
+        // For length 1 vectors, clone subdescs until vector is the same length
+        for (auto& vec : subscripts) {
+            if (vec.size() == 1) {
+                for (size_t i = 1; i < max_providers_len; ++i) {
+                    vec.emplace_back(vec.at(0)->Clone());
+                }
+            } else if (vec.size() != max_providers_len) {
+                error = strprintf("%s(): Multipath subscripts have mismatched lengths", name);
+                return false;
+            }
+        }
+        return true;
+    };
     if (ctx == ParseScriptContext::TOP && Func("tr", expr)) {
         auto arg = Expr(expr);
         auto internal_keys = ParsePubkey(key_exp_index, arg, ParseScriptContext::P2TR, out, error);
@@ -2533,63 +2604,7 @@ std::vector<std::unique_ptr<DescriptorImpl>> ParseScript(uint32_t& key_exp_index
                 error = strprintf("tr: expected ',', got '%c'", expr[0]);
                 return {};
             }
-            /** The path from the top of the tree to what we're currently processing.
-             * branches[i] == false: left branch in the i'th step from the top; true: right branch.
-             */
-            std::vector<bool> branches;
-            // Loop over all provided scripts. In every iteration exactly one script will be processed.
-            // Use a do-loop because inside this if-branch we expect at least one script.
-            do {
-                // First process all open braces.
-                while (Const("{", expr)) {
-                    branches.push_back(false); // new left branch
-                    if (branches.size() > TAPROOT_CONTROL_MAX_NODE_COUNT) {
-                        error = strprintf("tr() supports at most %i nesting levels", TAPROOT_CONTROL_MAX_NODE_COUNT);
-                        return {};
-                    }
-                }
-                // Process the actual script expression.
-                auto sarg = Expr(expr);
-                subscripts.emplace_back(ParseScript(key_exp_index, sarg, ParseScriptContext::P2TR, out, error));
-                if (subscripts.back().empty()) return {};
-                max_providers_len = std::max(max_providers_len, subscripts.back().size());
-                depths.push_back(branches.size());
-                // Process closing braces; one is expected for every right branch we were in.
-                while (branches.size() && branches.back()) {
-                    if (!Const("}", expr)) {
-                        error = strprintf("tr(): expected '}' after script expression");
-                        return {};
-                    }
-                    branches.pop_back(); // move up one level after encountering '}'
-                }
-                // If after that, we're at the end of a left branch, expect a comma.
-                if (branches.size() && !branches.back()) {
-                    if (!Const(",", expr)) {
-                        error = strprintf("tr(): expected ',' after script expression");
-                        return {};
-                    }
-                    branches.back() = true; // And now we're in a right branch.
-                }
-            } while (branches.size());
-            // After we've explored a whole tree, we must be at the end of the expression.
-            if (expr.size()) {
-                error = strprintf("tr(): expected ')' after script expression");
-                return {};
-            }
-        }
-        assert(TaprootBuilder::ValidDepths(depths));
-
-        // Make sure all vecs are of the same length, or exactly length 1
-        // For length 1 vectors, clone subdescs until vector is the same length
-        for (auto& vec : subscripts) {
-            if (vec.size() == 1) {
-                for (size_t i = 1; i < max_providers_len; ++i) {
-                    vec.emplace_back(vec.at(0)->Clone());
-                }
-            } else if (vec.size() != max_providers_len) {
-                error = strprintf("tr(): Multipath subscripts have mismatched lengths");
-                return {};
-            }
+            if (!parse_tree("tr", expr, subscripts, depths, max_providers_len)) return {};
         }
 
         if (internal_keys.size() > 1 && internal_keys.size() != max_providers_len) {
