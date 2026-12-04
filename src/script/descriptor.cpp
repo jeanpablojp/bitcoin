@@ -1790,6 +1790,54 @@ public:
     }
 };
 
+/** A parsed mr(...) descriptor: a BIP 360 P2MR output. */
+class MRDescriptor final : public DescriptorImpl
+{
+    std::vector<int> m_depths;
+protected:
+    std::vector<CScript> MakeScripts(const std::vector<CPubKey>& keys, std::span<const CScript> scripts, FlatSigningProvider& out) const override
+    {
+        assert(keys.empty());
+        assert(m_depths.size() == scripts.size());
+        TaprootBuilder builder;
+        for (size_t pos = 0; pos < m_depths.size(); ++pos) {
+            builder.Add(m_depths[pos], scripts[pos], TAPROOT_LEAF_TAPSCRIPT);
+        }
+        if (!builder.IsComplete()) return {};
+        // P2MR commits to the Merkle root alone. The internal key given to
+        // Finalize() only feeds a taproot output that isn't used here.
+        builder.Finalize(XOnlyPubKey::NUMS_H);
+        const WitnessV2P2MR output{builder.GetSpendData().merkle_root};
+        return Vector(GetScriptForDestination(output));
+    }
+    bool ToStringSubScriptHelper(const SigningProvider* arg, std::string& ret, const StringType type, const DescriptorCache* cache = nullptr) const override
+    {
+        return TreeToString(m_subdescriptor_args, m_depths, arg, ret, type, cache);
+    }
+public:
+    MRDescriptor(std::vector<std::unique_ptr<DescriptorImpl>> descs, std::vector<int> depths) :
+        DescriptorImpl({}, std::move(descs), "mr"), m_depths(std::move(depths))
+    {
+        assert(m_subdescriptor_args.size() == m_depths.size());
+    }
+    std::optional<OutputType> GetOutputType() const override { return OutputType::BECH32M; }
+    bool IsSingleType() const final { return true; }
+
+    std::optional<int64_t> ScriptSize() const override { return 1 + 1 + 32; }
+
+    // P2MR has no key path, and script path sizes aren't computed yet.
+    std::optional<int64_t> MaxSatisfactionWeight(bool) const override { return {}; }
+    std::optional<int64_t> MaxSatisfactionElems() const override { return {}; }
+
+    std::unique_ptr<DescriptorImpl> Clone() const override
+    {
+        std::vector<std::unique_ptr<DescriptorImpl>> subdescs;
+        subdescs.reserve(m_subdescriptor_args.size());
+        std::transform(m_subdescriptor_args.begin(), m_subdescriptor_args.end(), std::back_inserter(subdescs), [](const std::unique_ptr<DescriptorImpl>& d) { return d->Clone(); });
+        return std::make_unique<MRDescriptor>(std::move(subdescs), m_depths);
+    }
+};
+
 /** A parsed unused(KEY) descriptor */
 class UnusedDescriptor final : public DescriptorImpl
 {
@@ -2650,6 +2698,41 @@ std::vector<std::unique_ptr<DescriptorImpl>> ParseScript(uint32_t& key_exp_index
         return ret;
     } else if (Func("rawtr", expr)) {
         error = "Can only have rawtr at top level";
+        return {};
+    }
+    if (ctx == ParseScriptContext::TOP && Func("mr", expr)) {
+        if (expr.empty()) {
+            error = "mr(): expected a script tree";
+            return {};
+        }
+        // BIP 390 lists the expressions musig() may appear in, and mr() isn't
+        // one of them. The leaves parse in the tapscript context, which would
+        // accept it, so check here. Nothing else in a descriptor can contain
+        // "musig(", since keys, origins and checksums have no parentheses.
+        if (std::string(expr.begin(), expr.end()).find("musig(") != std::string::npos) {
+            error = "musig() is only allowed in tr() and rawtr()";
+            return {};
+        }
+        size_t max_providers_len = 1;
+        std::vector<std::vector<std::unique_ptr<DescriptorImpl>>> subscripts; //!< list of multipath expanded script subexpressions
+        std::vector<int> depths; //!< depth in the tree of each subexpression (same length subscripts)
+        if (!parse_tree("mr", expr, subscripts, depths, max_providers_len)) return {};
+        // BIP 360 makes a depth-zero tree anyone-can-spend.
+        if (depths.size() == 1) {
+            error = "mr(): a tree with a single leaf is anyone-can-spend in P2MR, at least two leaves are needed";
+            return {};
+        }
+        for (size_t i = 0; i < max_providers_len; ++i) {
+            std::vector<std::unique_ptr<DescriptorImpl>> this_subs;
+            this_subs.reserve(subscripts.size());
+            for (auto& subs : subscripts) {
+                this_subs.emplace_back(std::move(subs.at(i)));
+            }
+            ret.emplace_back(std::make_unique<MRDescriptor>(std::move(this_subs), depths));
+        }
+        return ret;
+    } else if (Func("mr", expr)) {
+        error = "Can only have mr at top level";
         return {};
     }
     if (ctx == ParseScriptContext::TOP && Func("unused", expr)) {
