@@ -27,6 +27,10 @@ not use: SIGHASH_NONE, SIGHASH_SINGLE and the three ANYONECANPAY forms.
 A third transaction spends a 0xfa leaf whose script is OP_RETURN, at
 depth 1, so the spend is valid only if the leaf is not executed.
 
+A fourth transaction spends a depth-0 tree whose only leaf is that 0xfa
+OP_RETURN leaf, with an annex, three witness elements in all, so the
+annex has to come off before the control block is read.
+
 Usage: test/functional/tool_p2mr_spend_vectors.py [output.json]
 """
 
@@ -286,6 +290,21 @@ def main():
          "so the spend is valid only if the script is not executed"),
     ]
 
+    # The fourth is one tx with one input, spent with an annex through a
+    # depth-0 tree whose only leaf is the 0xfa OP_RETURN leaf of the third.
+    # The witness has three elements, and the annex comes off before the
+    # control block is read. The leaf version keeps the spend valid without
+    # a signature.
+    depth0_unknown = {"id": 0, "script": "6a", "leafVersion": 0xfa}
+    t_depth0_unknown = Tree(depth0_unknown)
+    depth0_annex_spends = [
+        (t_depth0_unknown, depth0_unknown, 0, None, None,
+         bytes([ANNEX_TAG]) + b"p2mr depth-0 annex",
+         "unknown leaf version 0xfa at depth 0 with an annex: three "
+         "witness elements, the annex comes off before the control block "
+         "is read, and the OP_RETURN leaf is not executed"),
+    ]
+
     def out_script(n):
         return CScript(bytes.fromhex("0014")
                        + sha256(f"p2mr_spending/out/{n}".encode())[:20])
@@ -372,6 +391,9 @@ def main():
                         0xfffffffb]),
         spending_group(unknown_version_spends,
                        len(spends) + len(hash_type_spends), 1),
+        spending_group(depth0_annex_spends,
+                       len(spends) + len(hash_type_spends)
+                       + len(unknown_version_spends), 1),
     ]
 
     # ---- invalid spends: one single-input tx each -------------------------
@@ -510,6 +532,16 @@ def main():
                  "execute the CHECKSIG leaf and fails without a signature.",
                  first=3, amount=100000 + 1000 * 3)
 
+    # A 65-byte signature whose last byte is 0x00. The first 64 bytes are the
+    # valid SIGHASH_DEFAULT signature, and BIP 341 accepts that hash type
+    # only in the 64-byte form.
+    invalid_case("p2mr_spend_explicit_default_hash_type", t_two,
+                 [sig + bytes([SIGHASH_DEFAULT]), script, control],
+                 "invalid hash type",
+                 "a 65-byte signature whose last byte is 0x00; the first 64 "
+                 "bytes are a valid SIGHASH_DEFAULT signature, so only the "
+                 "rule that 0x00 takes the 64-byte form rejects it")
+
     # ---- write ------------------------------------------------------------
     doc = {
         "version": 1,
@@ -521,8 +553,9 @@ def main():
                    "p2mr_different_version_leaves from "
                    "p2mr_construction.json; txinIndex 3 is a signed "
                    "depth-zero CHECKSIG leaf. For inputs spent without a "
-                   "signature, privkey/hashType/annex/sigMsg/sigHash are "
-                   "null. The scriptTree of txinIndex 5 in the first group "
+                   "signature, privkey/hashType/sigMsg/sigHash are null, and "
+                   "annex is null unless the input carries one. The "
+                   "scriptTree of txinIndex 5 in the first group "
                    "is 128 arrays deep, which puts this file at a JSON "
                    "nesting depth of 135, past the default depth limit of "
                    "some parsers (serde_json's is 128).",
