@@ -31,6 +31,11 @@ A fourth transaction spends a depth-0 tree whose only leaf is that 0xfa
 OP_RETURN leaf, with an annex, three witness elements in all, so the
 annex has to come off before the control block is read.
 
+Two invalid cases sign input 1 of a two-input, one-output transaction
+with SIGHASH_SINGLE and SIGHASH_SINGLE|ANYONECANPAY. There is no output
+1, which BIP 341 fails. They are the only invalid cases with more than
+one input, and they give txinIndex and utxosSpent instead of utxoSpent.
+
 Usage: test/functional/tool_p2mr_spend_vectors.py [output.json]
 """
 
@@ -542,6 +547,56 @@ def main():
                  "bytes are a valid SIGHASH_DEFAULT signature, so only the "
                  "rule that 0x00 takes the 64-byte form rejects it")
 
+    # SIGHASH_SINGLE on input 1 of a two-input, one-output tx. Input 0 spends
+    # leaf 0 of the two-leaf tree with a valid SIGHASH_DEFAULT signature, and
+    # input 1 spends leaf 1. The signature of input 1 is over the message
+    # TaprootSignatureMsg builds, which puts 32 zero bytes where
+    # sha_single_output goes when the output is missing.
+    def single_without_output(vector_id, hash_type, comment):
+        stx = build_tx(2, [(191000, out_spk)])
+        sspent = [CTxOut(100000, t_two.script_pubkey),
+                  CTxOut(101000, t_two.script_pubkey)]
+        stack = []
+        for i, (k, ht) in enumerate([(key[0], SIGHASH_DEFAULT),
+                                     (key[1], hash_type)]):
+            leaf_script, leaf_version = t_two.leaf_script(i)
+            smsg = TaprootSignatureMsg(stx, sspent, ht, i, scriptpath=True,
+                                       leaf_script=leaf_script,
+                                       leaf_ver=leaf_version,
+                                       codeseparator_pos=0xFFFFFFFF)
+            ssig = sign_schnorr(k, TaggedHash("TapSighash", smsg))
+            if ht != SIGHASH_DEFAULT:
+                ssig += bytes([ht])
+            stack.append([ssig, leaf_script, t_two.control_block(i)])
+        for i, witness in enumerate(stack):
+            stx.wit.vtxinwit[i].scriptWitness.stack = witness
+        invalid.append({
+            "id": vector_id,
+            "given": {
+                "rawTx": stx.serialize().hex(),
+                "txinIndex": 1,
+                "utxosSpent": [{"scriptPubKey": u.scriptPubKey.hex(),
+                                "amountSats": u.nValue} for u in sspent],
+            },
+            "expected": {"error": "invalid hash type"},
+            "comment": comment,
+        })
+
+    single_without_output(
+        "p2mr_spend_single_without_matching_output", SIGHASH_SINGLE,
+        "two inputs and one output: input 1 signs with SIGHASH_SINGLE and "
+        "there is no output 1, which BIP 341 fails. The signature is over "
+        "the message TaprootSignatureMsg in Bitcoin Core's test framework "
+        "builds, with 32 zero bytes where sha_single_output goes, so an "
+        "implementation that does the same instead of failing accepts this "
+        "spend")
+    single_without_output(
+        "p2mr_spend_single_anyonecanpay_without_matching_output",
+        SIGHASH_SINGLE | SIGHASH_ANYONECANPAY,
+        "the same with SIGHASH_SINGLE|ANYONECANPAY, whose message commits to "
+        "input 1 alone: an implementation that checks for the missing output "
+        "only without ANYONECANPAY accepts this spend")
+
     # ---- write ------------------------------------------------------------
     doc = {
         "version": 1,
@@ -558,7 +613,11 @@ def main():
                    "scriptTree of txinIndex 5 in the first group "
                    "is 128 arrays deep, which puts this file at a JSON "
                    "nesting depth of 135, past the default depth limit of "
-                   "some parsers (serde_json's is 128).",
+                   "some parsers (serde_json's is 128). Invalid cases spend "
+                   "input 0 of a one-input tx and give utxoSpent, except the "
+                   "two SIGHASH_SINGLE cases, which spend input 1 of a "
+                   "two-input tx and give txinIndex and utxosSpent, as the "
+                   "valid groups do.",
         "scriptPathSpending": valid_groups,
         "invalidSpending": invalid,
     }
