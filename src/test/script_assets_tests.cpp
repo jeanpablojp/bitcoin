@@ -15,6 +15,7 @@
 #include <util/fs.h>
 #include <util/strencodings.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -75,7 +76,7 @@ static std::vector<script_verify_flags> AllConsensusFlags()
 {
     std::vector<script_verify_flags> ret;
 
-    for (unsigned int i = 0; i < 128; ++i) {
+    for (unsigned int i = 0; i < 256; ++i) {
         script_verify_flags flag = 0;
         if (i & 1) flag |= SCRIPT_VERIFY_P2SH;
         if (i & 2) flag |= SCRIPT_VERIFY_DERSIG;
@@ -84,11 +85,14 @@ static std::vector<script_verify_flags> AllConsensusFlags()
         if (i & 16) flag |= SCRIPT_VERIFY_CHECKSEQUENCEVERIFY;
         if (i & 32) flag |= SCRIPT_VERIFY_WITNESS;
         if (i & 64) flag |= SCRIPT_VERIFY_TAPROOT;
+        if (i & 128) flag |= SCRIPT_VERIFY_P2MR;
 
         // SCRIPT_VERIFY_WITNESS requires SCRIPT_VERIFY_P2SH
         if (flag & SCRIPT_VERIFY_WITNESS && !(flag & SCRIPT_VERIFY_P2SH)) continue;
         // SCRIPT_VERIFY_TAPROOT requires SCRIPT_VERIFY_WITNESS
         if (flag & SCRIPT_VERIFY_TAPROOT && !(flag & SCRIPT_VERIFY_WITNESS)) continue;
+        // SCRIPT_VERIFY_P2MR requires SCRIPT_VERIFY_WITNESS
+        if (flag & SCRIPT_VERIFY_P2MR && !(flag & SCRIPT_VERIFY_WITNESS)) continue;
 
         ret.push_back(flag);
     }
@@ -144,6 +148,13 @@ static void AssetTest(const UniValue& test, SignatureCache& signature_cache)
             }
         }
     }
+}
+
+BOOST_AUTO_TEST_CASE(p2mr_consensus_flags)
+{
+    const auto p2mr_flags{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_P2MR};
+    BOOST_CHECK_EQUAL(std::ranges::count(ALL_CONSENSUS_FLAGS, p2mr_flags), 1);
+    BOOST_CHECK_EQUAL(std::ranges::count(ALL_CONSENSUS_FLAGS, p2mr_flags | SCRIPT_VERIFY_TAPROOT), 1);
 }
 
 BOOST_AUTO_TEST_CASE(script_assets_test)
