@@ -1561,13 +1561,17 @@ BOOST_AUTO_TEST_CASE(script_p2mr)
         BOOST_CHECK_EQUAL(FormatScriptError(err), FormatScriptError(SCRIPT_ERR_SCHNORR_SIG));
     }
 
-    // Depth-zero tree: anyone-can-spend once the leaf script preimage is known.
-    // No signature is required and the leaf script is not executed
-    // (spec, Script Validation: "If m = 0, succeed immediately").
+    // Depth-zero tree: the leaf script runs as at any other depth, so the
+    // CHECKSIG leaf needs its signature (bips#2388 reverted the 0.12.0 rule
+    // that skipped execution when m = 0).
     {
         const CScript spk_d0 = CScript() << OP_2 << ToByteVector(hash_a);
         CScriptWitness w;
         w.stack = {leaf_a_bytes, {control_byte}};
+        BOOST_CHECK(!VerifyScript(CScript(), spk_d0, &w, p2mr_flags, checker, &err));
+        BOOST_CHECK_EQUAL(FormatScriptError(err), FormatScriptError(SCRIPT_ERR_INVALID_STACK_OPERATION));
+
+        w.stack = {sign_leaf_a(false, uint256()), leaf_a_bytes, {control_byte}};
         BOOST_CHECK(VerifyScript(CScript(), spk_d0, &w, p2mr_flags, checker, &err));
         BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_OK, ScriptErrorString(err));
     }
@@ -1629,24 +1633,25 @@ BOOST_AUTO_TEST_CASE(script_p2mr)
         BOOST_CHECK_EQUAL(FormatScriptError(err), FormatScriptError(SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE));
     }
 
-    // Depth-zero spend with an annex: the annex is dropped, then m = 0 applies.
+    // Depth-zero spend with an annex and three witness elements: the annex
+    // comes off before the control block is read. The leaf has an unknown
+    // version, so the spend is valid without a signature.
     {
-        const CScript spk_d0 = CScript() << OP_2 << ToByteVector(hash_a);
+        const CScript spk_d0 = CScript() << OP_2 << ToByteVector(ComputeTapleafHash(0xe0, leaf_a));
         CScriptWitness w;
-        w.stack = {leaf_a_bytes, {control_byte}, {ANNEX_TAG, 0x01}};
+        w.stack = {leaf_a_bytes, {0xe0 | 1}, {ANNEX_TAG, 0x01}};
         BOOST_CHECK(VerifyScript(CScript(), spk_d0, &w, p2mr_flags, checker, &err));
         BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_OK, ScriptErrorString(err));
     }
 
-    // Extra initial stack elements are ignored when execution is skipped
-    // (m = 0): the spec's success rule precedes script execution, and the
-    // initial stack is only consumed by execution.
+    // At depth zero the initial stack goes to the leaf script too: a
+    // two-byte element where the signature should be fails the CHECKSIG.
     {
         const CScript spk_d0 = CScript() << OP_2 << ToByteVector(hash_a);
         CScriptWitness w;
         w.stack = {{0xde, 0xad}, leaf_a_bytes, {control_byte}};
-        BOOST_CHECK(VerifyScript(CScript(), spk_d0, &w, p2mr_flags, checker, &err));
-        BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_OK, ScriptErrorString(err));
+        BOOST_CHECK(!VerifyScript(CScript(), spk_d0, &w, p2mr_flags, checker, &err));
+        BOOST_CHECK_MESSAGE(err == SCRIPT_ERR_SCHNORR_SIG_SIZE, ScriptErrorString(err));
     }
 
     // A 128-node Merkle path (the maximum) is valid. An unknown leaf version

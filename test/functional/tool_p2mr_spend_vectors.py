@@ -10,14 +10,16 @@ signing with an all-zero aux. Running this tool twice produces identical
 output. The schema mirrors bip-0341/wallet-test-vectors.json, adapted to
 an output type whose only spend path is the script path.
 
-Two inputs reuse trees published in p2mr_construction.json (pinned
-upstream commit), so the construction and spending files cross-check
-each other:
- - p2mr_single_leaf_script_tree: a depth-0 output, spendable by anyone
-   who knows the leaf script, with no signature. This demonstrates the
-   anyone-can-spend rule of v0.12.0.
+Two trees published in p2mr_construction.json (pinned upstream commit)
+are reused, so the construction and spending files cross-check each
+other:
  - p2mr_different_version_leaves: spent through its 0xfa leaf, which is
    an unknown leaf version and therefore unencumbered.
+ - p2mr_single_leaf_script_tree: a depth-0 tree. Its unsigned witness is
+   the invalid case p2mr_spend_depth_zero_missing_signature, since a
+   depth-0 leaf runs its script (bips#2388 reverted the anyone-can-spend
+   rule of v0.12.0). The first group spends a depth-0 CHECKSIG leaf of
+   its own, with a signature.
 
 A second transaction signs with the five hash types the first one does
 not use: SIGHASH_NONE, SIGHASH_SINGLE and the three ANYONECANPAY forms.
@@ -178,7 +180,7 @@ def main():
         "..", "..", "src", "test", "data", "p2mr_spending.json")
 
     # ---- trees ------------------------------------------------------------
-    key = [privkey(n) for n in range(4)]
+    key = [privkey(n) for n in range(5)]
 
     two_leaf = [checksig_leaf(0, key[0]), checksig_leaf(1, key[1])]
     three_leaf = [checksig_leaf(0, key[2]),
@@ -194,9 +196,17 @@ def main():
     mixed_tree = mixed_vec["given"]["scriptTree"]
     t_mixed = Tree(mixed_tree)
 
+    # A depth-0 tree whose CHECKSIG leaf is under key 4. The leaf carries an
+    # "asm" field like the trees of p2mr_construction.json.
+    x4 = compute_xonly_pubkey(key[4])[0]
+    depth_zero = {"id": 0, "script": CScript([x4, OP_CHECKSIG]).hex(),
+                  "asm": f"{x4.hex()} OP_CHECKSIG",
+                  "leafVersion": LEAF_VERSION_TAPSCRIPT}
+    t_depth_zero = Tree(depth_zero)
+
     # Leaf 0 has the unknown version 0xfa and the script OP_RETURN, which
-    # fails if executed. The sibling puts leaf 0 at depth 1, because a
-    # depth-0 spend skips execution whatever the leaf version.
+    # fails if executed. The sibling keeps leaf 0 at depth 1, from when a
+    # depth-0 spend skipped execution whatever the leaf version (v0.12.0).
     unknown_leaf = [{"id": 0, "script": "6a", "leafVersion": 0xfa},
                     checksig_leaf(1, key[1])]
     t_unknown = Tree(unknown_leaf)
@@ -230,10 +240,9 @@ def main():
         (t_two, two_leaf, 1, key[1], SIGHASH_DEFAULT,
          bytes([ANNEX_TAG]) + b"p2mr annex",
          "annex present: last witness element, covered by the signature"),
-        (t_single, single_tree, 0, None, None, None,
-         "p2mr_single_leaf_script_tree: depth-0, script execution is "
-         "skipped, no signature; anyone who knows the leaf script can "
-         "spend (v0.12.0 rule)"),
+        (t_depth_zero, depth_zero, 0, key[4], SIGHASH_DEFAULT, None,
+         "depth-0 CHECKSIG leaf: Script executes and verifies a "
+         "SIGHASH_DEFAULT signature"),
         (t_mixed, mixed_tree, 1, None, None, None,
          "p2mr_different_version_leaves through the 0xfa leaf: unknown "
          "leaf versions are unencumbered"),
@@ -368,15 +377,16 @@ def main():
     # ---- invalid spends: one single-input tx each -------------------------
     invalid = []
 
-    def invalid_case(vector_id, tree, witness, error, comment):
-        itx = build_tx(1, [(90000, out_spk)])
+    def invalid_case(vector_id, tree, witness, error, comment, first=0,
+                     amount=100000):
+        itx = build_tx(1, [(90000, out_spk)], first)
         itx.wit.vtxinwit[0].scriptWitness.stack = witness
         invalid.append({
             "id": vector_id,
             "given": {
                 "rawTx": itx.serialize().hex(),
                 "utxoSpent": {"scriptPubKey": tree.script_pubkey.hex(),
-                              "amountSats": 100000},
+                              "amountSats": amount},
             },
             "expected": {"error": error},
             "comment": comment,
@@ -489,6 +499,17 @@ def main():
                  "implementation that follows them also rejects this spend by "
                  "the signature")
 
+    # The unsigned depth-0 witness the first group used under v0.12.0, on
+    # the same prevout and amount as that group's input 3. The leaf now runs
+    # and OP_CHECKSIG finds no signature.
+    single_script, _ = t_single.leaf_script(0)
+    invalid_case("p2mr_spend_depth_zero_missing_signature", t_single,
+                 [single_script, t_single.control_block(0)],
+                 "missing signature",
+                 "The former depth-zero auto-success witness must now "
+                 "execute the CHECKSIG leaf and fails without a signature.",
+                 first=3, amount=100000 + 1000 * 3)
+
     # ---- write ------------------------------------------------------------
     doc = {
         "version": 1,
@@ -496,10 +517,9 @@ def main():
                    "privkeys are sha256('p2mr_spending/key/<n>'), prevout "
                    "txids sha256('p2mr_spending/prevout/<n>'), BIP 340 "
                    "signing with all-zero aux. In the first group, the "
-                   "trees for txinIndex 3 and 4 are "
-                   "p2mr_single_leaf_script_tree and "
-                   "p2mr_different_version_leaves from "
-                   "p2mr_construction.json. For inputs spent without a "
+                   "tree for txinIndex 4 is p2mr_different_version_leaves "
+                   "from p2mr_construction.json; txinIndex 3 is a signed "
+                   "depth-zero CHECKSIG leaf. For inputs spent without a "
                    "signature, privkey/hashType/annex/sigMsg/sigHash are "
                    "null.",
         "scriptPathSpending": valid_groups,

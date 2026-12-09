@@ -158,7 +158,7 @@ class P2MRTest(BitcoinTestFramework):
 
         self.test_funding(checksig)
         self.test_valid_two_leaf_spend(keys, checksig)
-        self.test_depth_zero(checksig)
+        self.test_depth_zero(keys, checksig)
         self.test_deeper_tree(keys, checksig)
         self.test_invalid_signature(keys, checksig)
         self.test_tampered_control_block(keys, checksig)
@@ -199,18 +199,32 @@ class P2MRTest(BitcoinTestFramework):
             self.generate(self.wallet, 1)
             assert txid in self.nodes[0].getblock(self.nodes[0].getbestblockhash())['tx']
 
-    def test_depth_zero(self, checksig):
-        self.log.info("Depth-zero trees are anyone-can-spend, and the RPC refuses to build one")
+    def test_depth_zero(self, keys, checksig):
+        self.log.info("Depth-zero trees run their leaf script, and the RPCs build and sign one")
+        node = self.nodes[0]
+        created = node.createp2mraddress([checksig[0].hex()])
         script = checksig[0]
         spk = CScript([OP_2, tapleaf_hash(script)])
+        assert_equal(created['scriptPubKey'], spk.hex())
+        assert_equal(created['leaves'][0]['control_block'], f"{CONTROL_BYTE:02x}")
         funded = self.fund(spk)
         tx = self.spend_tx(funded)
-        # No signature: revealing the committed leaf script is enough, and
-        # extra stack items are ignored because the script is never executed.
+        # Revealing the committed leaf script is not enough: the leaf runs
+        # and OP_CHECKSIG finds no signature.
+        tx.wit.vtxinwit[0].scriptWitness.stack = [script, bytes([CONTROL_BYTE])]
+        assert_raises_rpc_error(-26, "mempool-script-verify-flag-failed (Operation not valid with the current stack size)",
+                                node.sendrawtransaction, tx.serialize().hex())
+        # An extra stack item is taken as the signature.
         tx.wit.vtxinwit[0].scriptWitness.stack = [b'\xde\xad', script, bytes([CONTROL_BYTE])]
-        txid = self.nodes[0].sendrawtransaction(tx.serialize().hex())
+        assert_raises_rpc_error(-26, "mempool-script-verify-flag-failed (Invalid Schnorr signature size)",
+                                node.sendrawtransaction, tx.serialize().hex())
+        tx.wit.vtxinwit[0].scriptWitness.stack = []
+        prevout = {"scriptPubKey": spk.hex(), "amount": Decimal(funded[2]) / COIN}
+        signed = node.signp2mrspend(tx.serialize().hex(), 0, [prevout], script.hex(),
+                                    f"{CONTROL_BYTE:02x}", keys[0].get_bytes().hex())
+        txid = node.sendrawtransaction(signed['hex'])
         self.generate(self.wallet, 1)
-        assert txid in self.nodes[0].getblock(self.nodes[0].getbestblockhash())['tx']
+        assert txid in node.getblock(node.getbestblockhash())['tx']
 
         # A different script does not satisfy the commitment.
         funded2 = self.fund(spk)
@@ -219,8 +233,7 @@ class P2MRTest(BitcoinTestFramework):
         assert_raises_rpc_error(-26, "mempool-script-verify-flag-failed (Witness program hash mismatch)",
                                 self.nodes[0].sendrawtransaction, tx.serialize().hex())
 
-        assert_raises_rpc_error(-8, "at least two leaves",
-                                self.nodes[0].createp2mraddress, [checksig[0].hex()])
+        assert_raises_rpc_error(-8, "at least one leaf", node.createp2mraddress, [])
 
     def test_deeper_tree(self, keys, checksig):
         self.log.info("Spending a four-leaf tree through a non-first leaf")
@@ -472,11 +485,6 @@ class P2MRTest(BitcoinTestFramework):
                                 tx.serialize().hex(), 0, [prevout],
                                 other.scripts[0].hex(), other.control_blocks[0].hex(),
                                 keys[2].get_bytes().hex())
-        # ...and a depth-zero control block, which would authenticate nothing.
-        assert_raises_rpc_error(-8, "depth-zero", node.signp2mrspend,
-                                tx.serialize().hex(), 0, [prevout],
-                                created['leaves'][0]['script'], f"{CONTROL_BYTE:02x}",
-                                keys[0].get_bytes().hex())
 
     def test_short_witness(self, checksig):
         """A witness with fewer than two elements cannot satisfy a P2MR output."""

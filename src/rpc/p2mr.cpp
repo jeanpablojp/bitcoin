@@ -74,10 +74,9 @@ static RPCMethod createp2mraddress()
         "Builds a BIP 360 P2MR output from tapscript leaves and returns the\n"
         "address, Merkle root and per-leaf control blocks. A 32-byte leaf is\n"
         "read as an x-only public key and wrapped as <key> OP_CHECKSIG; any\n"
-        "other length is used as a raw tapscript. At least two leaves are\n"
-        "required: under BIP 360 a\n"
-        "single-leaf (depth-0) tree is anyone-can-spend. Leaves must be\n"
-        "distinct and use tapscript (leaf version 0xc0).\n"
+        "other length is used as a raw tapscript. A single leaf gives a\n"
+        "depth-0 tree. Leaves must be distinct and use tapscript (leaf\n"
+        "version 0xc0).\n"
         "Experimental, for regtest use.\n",
         {
             {"leaves", RPCArg::Type::ARR, RPCArg::Optional::NO, "The tapscript leaves.",
@@ -110,8 +109,8 @@ static RPCMethod createp2mraddress()
             RequireRegtest("createp2mraddress");
 
             const UniValue& leaves{request.params[0].get_array()};
-            if (leaves.size() < 2) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "P2MR requires at least two leaves: a single-leaf tree is anyone-can-spend under BIP 360");
+            if (leaves.empty()) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "at least one leaf is required");
             }
             if (leaves.size() > MAX_P2MR_RPC_LEAVES) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, tfm::format("too many leaves (max %d)", MAX_P2MR_RPC_LEAVES));
@@ -259,11 +258,6 @@ static RPCMethod signp2mrspend()
             }
             if ((control[0] & 1) == 0) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, "the low bit of the control byte must be set");
-            }
-            // A one-byte control block is a depth-zero tree, which spends
-            // without executing the script: signing it would be misleading.
-            if (control.size() == P2MR_CONTROL_BASE_SIZE) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, "depth-zero trees are anyone-can-spend and are not signed here");
             }
 
             const std::string key_str{request.params[5].get_str()};

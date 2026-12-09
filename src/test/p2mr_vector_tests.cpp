@@ -275,11 +275,12 @@ BOOST_AUTO_TEST_CASE(p2mr_spending)
         {"invalid control block size", SCRIPT_ERR_TAPROOT_WRONG_CONTROL_SIZE},
         {"empty witness", SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY},
         {"invalid hash type", SCRIPT_ERR_SCHNORR_SIG_HASHTYPE},
+        {"missing signature", SCRIPT_ERR_INVALID_STACK_OPERATION},
     };
 
     const UniValue& invalid{root["invalidSpending"]};
     BOOST_REQUIRE(invalid.isArray());
-    BOOST_REQUIRE_EQUAL(invalid.size(), 10U);
+    BOOST_REQUIRE_EQUAL(invalid.size(), 11U);
     for (size_t i{0}; i < invalid.size(); ++i) {
         const UniValue& tv{invalid[i]};
         const std::string id{tv["id"].get_str()};

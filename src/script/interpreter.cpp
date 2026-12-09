@@ -2053,8 +2053,6 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
         }
         execdata.m_tapleaf_hash_init = true;
-        // Depth-zero trees are anyone-can-spend: script execution is skipped.
-        if (control.size() == P2MR_CONTROL_BASE_SIZE) return set_success(serror);
         if ((control[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
             // Tapscript (leaf version 0xc0), executed under BIP342 rules
             exec_script = CScript(script.begin(), script.end());
