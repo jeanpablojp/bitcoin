@@ -2717,11 +2717,6 @@ std::vector<std::unique_ptr<DescriptorImpl>> ParseScript(uint32_t& key_exp_index
         std::vector<std::vector<std::unique_ptr<DescriptorImpl>>> subscripts; //!< list of multipath expanded script subexpressions
         std::vector<int> depths; //!< depth in the tree of each subexpression (same length subscripts)
         if (!parse_tree("mr", expr, subscripts, depths, max_providers_len)) return {};
-        // BIP 360 makes a depth-zero tree anyone-can-spend.
-        if (depths.size() == 1) {
-            error = "mr(): a tree with a single leaf is anyone-can-spend in P2MR, at least two leaves are needed";
-            return {};
-        }
         for (size_t i = 0; i < max_providers_len; ++i) {
             std::vector<std::unique_ptr<DescriptorImpl>> this_subs;
             this_subs.reserve(subscripts.size());

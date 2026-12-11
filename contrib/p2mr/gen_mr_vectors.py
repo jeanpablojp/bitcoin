@@ -37,6 +37,8 @@ MUSIG = "musig(02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f
 BIP360_TREE = ("{pk(72ea6adcf1d371dea8fba1035a09f3d24ed5a059799bae114084130ee5898e69),"
                "{pk(2352d137f2f3ab38d1eaa976758873377fa5ebb817372c71e2c542313d4abda8),"
                "pk(7337c0dd4253cb86f2c43a2351aadd82cccb12a172cd120452b9bb8324f2186a)}}")
+# The single leaf of the p2mr_single_leaf_script_tree construction vector of BIP 360.
+BIP360_LEAF = "pk(b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007)"
 
 VALID = [
     ("", "mr({pk(%s),pk(%s)})" % (A, B)),
@@ -45,6 +47,7 @@ VALID = [
     ("", "mr({pk(03%s),pk(%s)})" % (A, B)),
     ("", "mr({pk(02%s),pk(%s)})" % (A, B)),
     ("", "mr(%s)" % BIP360_TREE),
+    ("", "mr(%s)" % BIP360_LEAF),
     ("", "mr({pk(%s),{and_v(v:pk(%s),older(144)),multi_a(2,%s,%s)}})" % (A, B, A, B)),
     ("", "mr({pk(%s/0/*),pk(%s/1/*)})" % (XPRV, XPRV)),
     ("", "mr({pk(%s/<0;1>/*),pk(%s/2/*)})" % (XPRV, XPRV)),
@@ -52,7 +55,6 @@ VALID = [
 
 INVALID = [
     ("No tree", "mr()"),
-    ("A single leaf, which BIP 360 makes anyone-can-spend", "mr(pk(%s))" % A),
     ("A brace with one tree in it", "mr({pk(%s)})" % A),
     ("An internal key, which <tt>mr()</tt> does not take", "mr(%s,{pk(%s),pk(%s)})" % (A, A, B)),
     ("A key expression instead of a tree", "mr(%s)" % A),

@@ -37,8 +37,6 @@ const std::string KEY_A{"a34b99f22c790c4e36b2b3c2c35a36db06226e41c692fc82b8b56ac
 const std::string KEY_B{"669b8afcec803a0d323e9a17f3ea8e68e8abe5a278020a929adbec52421adbd0"};
 const std::string XPUB{"xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL"};
 
-const std::string SINGLE_LEAF_ERROR{"mr(): a tree with a single leaf is anyone-can-spend in P2MR, at least two leaves are needed"};
-
 //! Write a scriptTree node of the vector file in mr() tree notation. Returns
 //! nullopt when a leaf isn't `<32 bytes> OP_CHECKSIG` at leaf version 0xc0,
 //! the only leaf in these vectors that a descriptor can write, as pk().
@@ -114,7 +112,7 @@ BOOST_AUTO_TEST_CASE(mr_construction_vectors)
     const UniValue& tvs{root["test_vectors"]};
     BOOST_REQUIRE_EQUAL(tvs.size(), 9U);
 
-    size_t matched{0}, refused{0}, unwritable{0};
+    size_t matched{0}, unwritable{0};
     for (size_t i{0}; i < tvs.size(); ++i) {
         const UniValue& tv{tvs[i]};
         const std::string id{tv["id"].get_str()};
@@ -131,12 +129,6 @@ BOOST_AUTO_TEST_CASE(mr_construction_vectors)
             continue;
         }
         const std::string desc{"mr(" + *tree + ")"};
-        if (!given[tree_key].isArray()) {
-            // BIP 360 makes a depth-zero tree anyone-can-spend.
-            CheckUnparsable(desc, SINGLE_LEAF_ERROR);
-            ++refused;
-            continue;
-        }
         const CScript spk{ExpandOne(desc)};
         BOOST_CHECK_MESSAGE(HexStr(spk) == expected["scriptPubKey"].get_str(), id + ": scriptPubKey");
         CTxDestination dest;
@@ -146,8 +138,7 @@ BOOST_AUTO_TEST_CASE(mr_construction_vectors)
     }
     // The counts are fixed at the pinned vector commit, so a change in the
     // file shows up here instead of silently skipping more vectors.
-    BOOST_CHECK_EQUAL(matched, 3U);
-    BOOST_CHECK_EQUAL(refused, 1U);
+    BOOST_CHECK_EQUAL(matched, 4U);
     BOOST_CHECK_EQUAL(unwritable, 3U);
 }
 
@@ -166,6 +157,10 @@ BOOST_AUTO_TEST_CASE(mr_root)
     // A deeper tree: {A,{B,A}} hashes the inner pair first.
     const uint256 inner{ComputeTapbranchHash(leaf_b, leaf_a)};
     BOOST_CHECK(ExpandOne("mr({pk(" + KEY_A + "),{pk(" + KEY_B + "),pk(" + KEY_A + ")}})") == P2MRScript(ComputeTapbranchHash(leaf_a, inner)));
+
+    // A single leaf is a depth-zero tree, and its leaf hash is the root, as in
+    // BIP 341.
+    BOOST_CHECK(ExpandOne("mr(pk(" + KEY_A + "))") == P2MRScript(leaf_a));
 }
 
 BOOST_AUTO_TEST_CASE(mr_ranged)
@@ -202,7 +197,8 @@ BOOST_AUTO_TEST_CASE(mr_parse_errors)
     const std::string a{"pk(" + KEY_A + ")"};
     const std::string b{"pk(" + KEY_B + ")"};
     CheckUnparsable("mr()", "mr(): expected a script tree");
-    CheckUnparsable("mr(" + a + ")", SINGLE_LEAF_ERROR);
+    // A key on its own isn't a tree, even though mr(pk(KEY)) is.
+    CheckUnparsable("mr(" + KEY_A + ")", "'" + KEY_A + "' is not a valid descriptor function");
     CheckUnparsable("mr({" + a + "})", "mr(): expected ',' after script expression");
     CheckUnparsable("mr({" + a + "," + b + "}," + a + ")", "mr(): expected ')' after script expression");
     CheckUnparsable("mr(" + std::string(129, '{') + a + ")", "mr() supports at most 128 nesting levels");

@@ -128,6 +128,7 @@ def main():
     t1, t2, t3 = ("72ea6adcf1d371dea8fba1035a09f3d24ed5a059799bae114084130ee5898e69",
                   "2352d137f2f3ab38d1eaa976758873377fa5ebb817372c71e2c542313d4abda8",
                   "7337c0dd4253cb86f2c43a2351aadd82cccb12a172cd120452b9bb8324f2186a")
+    s1 = "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007"
 
     two = spk(branch(leaf(pk(a)), leaf(pk(b))))
     want = [
@@ -137,6 +138,7 @@ def main():
         two,  # compressed key with 03 prefix
         two,  # compressed key with 02 prefix
         spk(branch(leaf(pk(t1)), branch(leaf(pk(t2)), leaf(pk(t3))))),
+        spk(leaf(pk(s1))),  # a single leaf: its leaf hash is the root
         spk(branch(leaf(pk(a)), branch(leaf(and_v_pk_older144(b)), leaf(multi_a_2(a, b))))),
     ]
     # Ranged: leaves at m/0/i and m/1/i under the xprv.
