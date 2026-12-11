@@ -30,6 +30,8 @@ A_WIF = "L4rK1yDtCWekvXuE6oXD9jCYfFNV2cWRpVuPLBcCU2z8TrisoyY1"
 B = "669b8afcec803a0d323e9a17f3ea8e68e8abe5a278020a929adbec52421adbd0"
 B_WIF = "KzoAz5CanayRKex3fSLQ2BwJpN7U52gZvxMyk78nDMHuqrUxuSJy"
 XPRV = "xprvA1RpRA33e1JQ7ifknakTFpgNXPmW2YvmhqLQYMmrj4xJXXWYpDPS3xz7iAxn8L39njGVyuoseXzU6rcxFLJ8HFsTjSyQbLYnMpCqE2VbFWc"
+# The xpub of XPRV.
+XPUB = "xpub6ERApfZwUNrhLCkDtcHTcxd75RbzS1ed54G1LkBUHQVHQKqhMkhgbmJbZRkrgZw4koxb5JaHWkY4ALHY2grBGRjaDMzQLcgJvLJuZZvRcEL"
 UNCOMPRESSED_A_WIF = "5KYZdUEo39z3FPrtuX2QbbwGnNP5zTd7yyr2SC1j299sBCnWjss"
 UNCOMPRESSED_A = "04a34b99f22c790c4e36b2b3c2c35a36db06226e41c692fc82b8b56ac1c540c5bd5b8dec5235a0fa8722476c7709c02559e3aa73aa03918ba2d492eea75abea235"
 MUSIG = "musig(02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9,03dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659,023590a94e768f8e1815c2f24b4d80a8e3149316c3518ce7b7ad338368d038ca66)"
@@ -50,7 +52,10 @@ VALID = [
     ("", "mr(%s)" % BIP360_LEAF),
     ("", "mr({pk(%s),{and_v(v:pk(%s),older(144)),multi_a(2,%s,%s)}})" % (A, B, A, B)),
     ("", "mr({pk(%s/0/*),pk(%s/1/*)})" % (XPRV, XPRV)),
-    ("", "mr({pk(%s/<0;1>/*),pk(%s/2/*)})" % (XPRV, XPRV)),
+    (", a multipath descriptor as specified in [[bip-0389.mediawiki|BIP 389]], expanding into two descriptors:",
+     "mr({pk(%s/<0;1>/*),pk(%s/2/*)})" % (XPRV, XPRV)),
+    (", a multipath descriptor with a tuple in each leaf, expanding in lockstep into two descriptors:",
+     "mr({pk(%s/<0;1>/*),pk(%s/<3;4>/*)})" % (XPUB, XPUB)),
 ]
 
 INVALID = [
@@ -65,6 +70,7 @@ INVALID = [
     ("Uncompressed public key in a leaf", "mr({pk(%s),pk(%s)})" % (UNCOMPRESSED_A, B)),
     ("X-only key with no point on the curve in a leaf", "mr({pk(%s),pk(%s)})" % ("00" * 31 + "05", B)),
     ("<tt>musig()</tt> in a leaf", "mr({pk(%s),pk(%s)})" % (MUSIG, B)),
+    ("Multipath specifiers of mismatched lengths", "mr({pk(%s/<0;1>/*),pk(%s/<3;4;5>/*)})" % (XPUB, XPUB)),
 ]
 
 
@@ -112,10 +118,10 @@ def main():
     node = Node(tree, datadir)
     node.start()
     try:
-        for _, desc in VALID:
+        for label, desc in VALID:
             info = node.call("getdescriptorinfo", desc)
             expansions = info.get("multipath_expansion")
-            print("* <tt>%s</tt>" % desc)
+            print("* <tt>%s</tt>%s" % (desc, label))
             if expansions:
                 for sub in expansions:
                     public = sub.split("#")[0]

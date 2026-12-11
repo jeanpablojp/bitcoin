@@ -190,6 +190,22 @@ BOOST_AUTO_TEST_CASE(mr_ranged)
     // A multipath key gives one descriptor per path, as in tr().
     const auto multi{Parse("mr({pk(" + XPUB + "/<0;1>/*),pk(" + XPUB + "/2/*)})", keys, error)};
     BOOST_CHECK_EQUAL(multi.size(), 2U);
+
+    // Tuples in two leaves are taken in lockstep, as BIP 389 says, so the
+    // first descriptor gets paths 0 and 3 and the second gets 1 and 4.
+    const auto paired{Parse("mr({pk(" + XPUB + "/<0;1>/*),pk(" + XPUB + "/<3;4>/*)})", keys, error)};
+    BOOST_REQUIRE_MESSAGE(paired.size() == 2, error);
+    for (unsigned int i{0}; i < 2; ++i) {
+        for (unsigned int pos{0}; pos < 3; ++pos) {
+            std::vector<CScript> scripts;
+            FlatSigningProvider out;
+            BOOST_REQUIRE(paired[i]->Expand(pos, keys, scripts, out));
+            BOOST_REQUIRE_EQUAL(scripts.size(), 1U);
+            const uint256 leaf_0{ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, Leaf(DerivedXOnly(i, pos)))};
+            const uint256 leaf_1{ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, Leaf(DerivedXOnly(3 + i, pos)))};
+            BOOST_CHECK(scripts[0] == P2MRScript(ComputeTapbranchHash(leaf_0, leaf_1)));
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(mr_parse_errors)
@@ -204,6 +220,8 @@ BOOST_AUTO_TEST_CASE(mr_parse_errors)
     CheckUnparsable("mr(" + std::string(129, '{') + a + ")", "mr() supports at most 128 nesting levels");
     CheckUnparsable("sh(mr({" + a + "," + b + "}))", "Can only have mr at top level");
     CheckUnparsable("tr(" + KEY_A + ",mr({" + a + "," + b + "}))", "Can only have mr at top level");
+    // BIP 389 needs the tuples of a descriptor to have the same length.
+    CheckUnparsable("mr({pk(" + XPUB + "/<0;1>/*),pk(" + XPUB + "/<3;4;5>/*)})", "mr(): Multipath subscripts have mismatched lengths");
     // BIP 390 allows musig() in tr(), rawtr() and sp() only.
     const std::string musig{"musig(02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9,03dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659)"};
     CheckUnparsable("mr({pk(" + musig + ")," + b + "})", "musig() is only allowed in tr() and rawtr()");

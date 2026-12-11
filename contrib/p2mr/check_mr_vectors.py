@@ -148,6 +148,11 @@ def main():
     for first in (0, 1):
         for i in range(3):
             want.append(spk(branch(leaf(pk(xprv_child_xonly(xprv, [first, i]))), leaf(pk(xprv_child_xonly(xprv, [2, i]))))))
+    # Multipath <0;1> and <3;4> in lockstep, one tuple per leaf. The generator
+    # writes this one with the xpub of the same key.
+    for first, second in ((0, 3), (1, 4)):
+        for i in range(3):
+            want.append(spk(branch(leaf(pk(xprv_child_xonly(xprv, [first, i]))), leaf(pk(xprv_child_xonly(xprv, [second, i]))))))
 
     print("scripts in file: %d, recomputed: %d" % (len(got), len(want)))
     bad = 0
