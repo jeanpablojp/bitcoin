@@ -420,8 +420,8 @@ def main():
     invalid_case("p2mr_spend_control_byte_low_bit_zero", t_two,
                  [sig, script, bytes([control[0] & 0xfe]) + control[1:]],
                  "invalid control byte",
-                 "the control byte's low bit is 0; Script Validation says "
-                 "it 'is unused and must be 1'")
+                 "the lowest bit of c[0] is 0; Script Validation fails if "
+                 "c[0] & 1 = 0")
 
     invalid_case("p2mr_spend_single_witness_element", t_two,
                  [script],
