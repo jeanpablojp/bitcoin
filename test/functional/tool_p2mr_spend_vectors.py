@@ -31,6 +31,10 @@ A fourth transaction spends a depth-0 tree whose only leaf is that 0xfa
 OP_RETURN leaf, with an annex, three witness elements in all, so the
 annex has to come off before the control block is read.
 
+Every invalid case gives txinIndex and utxosSpent, as the valid groups
+do. That is version 2 of the file: version 1 gave a single utxoSpent,
+which cannot describe a transaction with more than one input.
+
 Usage: test/functional/tool_p2mr_spend_vectors.py [output.json]
 """
 
@@ -407,8 +411,9 @@ def main():
             "id": vector_id,
             "given": {
                 "rawTx": itx.serialize().hex(),
-                "utxoSpent": {"scriptPubKey": tree.script_pubkey.hex(),
-                              "amountSats": amount},
+                "txinIndex": 0,
+                "utxosSpent": [{"scriptPubKey": tree.script_pubkey.hex(),
+                                "amountSats": amount}],
             },
             "expected": {"error": error},
             "comment": comment,
@@ -544,7 +549,7 @@ def main():
 
     # ---- write ------------------------------------------------------------
     doc = {
-        "version": 1,
+        "version": 2,
         "comment": "BIP 360 P2MR spend-path test vectors. Deterministic: "
                    "privkeys are sha256('p2mr_spending/key/<n>'), prevout "
                    "txids sha256('p2mr_spending/prevout/<n>') in internal "
@@ -558,7 +563,10 @@ def main():
                    "scriptTree of txinIndex 5 in the first group "
                    "is 128 arrays deep, which puts this file at a JSON "
                    "nesting depth of 135, past the default depth limit of "
-                   "some parsers (serde_json's is 128).",
+                   "some parsers (serde_json's is 128). In version 2 of "
+                   "this file each invalid case gives txinIndex and "
+                   "utxosSpent, as the valid groups do, where version 1 "
+                   "gave a single utxoSpent.",
         "scriptPathSpending": valid_groups,
         "invalidSpending": invalid,
     }

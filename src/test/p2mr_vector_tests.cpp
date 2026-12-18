@@ -168,7 +168,7 @@ BOOST_AUTO_TEST_CASE(p2mr_spending)
 
     UniValue root;
     BOOST_REQUIRE(root.read(json_tests::p2mr_spending));
-    BOOST_REQUIRE_EQUAL(root["version"].getInt<int>(), 1);
+    BOOST_REQUIRE_EQUAL(root["version"].getInt<int>(), 2);
 
     const auto decode_tx{[](const std::string& hex) {
         CMutableTransaction mtx;
@@ -284,11 +284,18 @@ BOOST_AUTO_TEST_CASE(p2mr_spending)
     for (size_t i{0}; i < invalid.size(); ++i) {
         const UniValue& tv{invalid[i]};
         const std::string id{tv["id"].get_str()};
-        const CMutableTransaction mtx{decode_tx(tv["given"]["rawTx"].get_str())};
-        const UniValue& utxo{tv["given"]["utxoSpent"]};
-        const std::vector<unsigned char> spk{ParseHex(utxo["scriptPubKey"].get_str())};
-        std::vector<CTxOut> spent{
-            {utxo["amountSats"].getInt<int64_t>(), CScript(spk.begin(), spk.end())}};
+        const UniValue& given{tv["given"]};
+        const CMutableTransaction mtx{decode_tx(given["rawTx"].get_str())};
+        // As in the valid groups: the input under test, and one spent output
+        // per input of the transaction.
+        const size_t idx(given["txinIndex"].getInt<int>());
+        std::vector<CTxOut> spent;
+        for (const UniValue& utxo : given["utxosSpent"].getValues()) {
+            const std::vector<unsigned char> spk{ParseHex(utxo["scriptPubKey"].get_str())};
+            spent.emplace_back(utxo["amountSats"].getInt<int64_t>(), CScript(spk.begin(), spk.end()));
+        }
+        BOOST_REQUIRE_EQUAL(spent.size(), mtx.vin.size());
+        BOOST_REQUIRE(idx < mtx.vin.size());
 
         const CTransaction tx{mtx};
         PrecomputedTransactionData txdata;
@@ -296,9 +303,9 @@ BOOST_AUTO_TEST_CASE(p2mr_spending)
 
         ScriptError serror;
         const bool ok{VerifyScript(
-            tx.vin[0].scriptSig, spent[0].scriptPubKey, &tx.vin[0].scriptWitness,
+            tx.vin[idx].scriptSig, spent[idx].scriptPubKey, &tx.vin[idx].scriptWitness,
             flags,
-            TransactionSignatureChecker(&tx, 0, spent[0].nValue, txdata,
+            TransactionSignatureChecker(&tx, idx, spent[idx].nValue, txdata,
                                         MissingDataBehavior::ASSERT_FAIL),
             &serror)};
         BOOST_CHECK_MESSAGE(!ok, id + ": accepted but must fail");
