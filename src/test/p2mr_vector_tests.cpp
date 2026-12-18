@@ -280,7 +280,7 @@ BOOST_AUTO_TEST_CASE(p2mr_spending)
 
     const UniValue& invalid{root["invalidSpending"]};
     BOOST_REQUIRE(invalid.isArray());
-    BOOST_REQUIRE_EQUAL(invalid.size(), 12U);
+    BOOST_REQUIRE_EQUAL(invalid.size(), 14U);
     for (size_t i{0}; i < invalid.size(); ++i) {
         const UniValue& tv{invalid[i]};
         const std::string id{tv["id"].get_str()};
